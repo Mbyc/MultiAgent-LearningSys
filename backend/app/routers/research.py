@@ -1,33 +1,104 @@
-"""深度研究工作流路由
+"""Research workflow routes."""
 
-POST /api/research/start        — 触发深度研究 Agent
-GET  /api/research/{id}/status  — 轮询研究进度
-GET  /api/research/{id}/report  — 获取研究报告
+from __future__ import annotations
 
-实现细节：Phase 3 (T3.2, T3.6)
-"""
+from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.shared_state import generate_thread_id
+from app.core.database import get_db
+from app.core.dependencies import CurrentUser
+from app.core.runtime_state import load_json, research_status_key, store_json
+from app.models.orm import LearningSession
+from app.models.schemas import (
+    ResearchReportResponse,
+    ResearchStatusResponse,
+    StartResearchRequest,
+    StartResearchResponse,
+)
+from app.services.vector_service import check_knowledge_empty
+from app.workers.tasks import run_research_agent
 
 router = APIRouter()
 
 
-@router.post("/start")
-async def start_research():
-    """触发深度研究 Agent — Phase 3 (T3.2) 实现"""
-    # TODO: Phase 3 (T3.6)
-    raise NotImplementedError
+@router.post("/start", response_model=StartResearchResponse, status_code=status.HTTP_202_ACCEPTED)
+async def start_research(
+    payload: StartResearchRequest,
+    background_tasks: BackgroundTasks,
+    current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> StartResearchResponse:
+    session = LearningSession(user_id=current_user.id, topic=payload.topic, status="pending")
+    db.add(session)
+    await db.commit()
+    await db.refresh(session)
+
+    session_id = str(session.id)
+    thread_id = generate_thread_id(str(current_user.id), "research")
+    is_cold_start = await check_knowledge_empty(str(current_user.id))
+    await store_json(
+        research_status_key(session_id),
+        {
+            "session_id": session_id,
+            "thread_id": thread_id,
+            "status": "pending",
+            "progress_pct": 0,
+            "current_node": "queued",
+        },
+    )
+
+    try:
+        run_research_agent.delay(str(current_user.id), payload.topic, session_id, thread_id)
+    except Exception:
+        background_tasks.add_task(run_research_agent.run, str(current_user.id), payload.topic, session_id, thread_id)
+
+    return StartResearchResponse(
+        session_id=session_id,
+        thread_id=thread_id,
+        is_cold_start=is_cold_start,
+        message="Research task accepted",
+    )
 
 
-@router.get("/{session_id}/status")
-async def get_research_status(session_id: str):
-    """获取研究进度 — Phase 3 实现"""
-    # TODO: Phase 3
-    raise NotImplementedError
+@router.get("/{session_id}/status", response_model=ResearchStatusResponse)
+async def get_research_status(
+    session_id: str,
+    current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ResearchStatusResponse:
+    session = await db.get(LearningSession, UUID(session_id))
+    if session is None or session.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    payload = await load_json(research_status_key(session_id)) or {}
+    return ResearchStatusResponse(
+        session_id=session_id,
+        status=str(payload.get("status", session.status)),
+        progress_pct=int(payload.get("progress_pct", 100 if session.status == "completed" else 0)),
+        current_node=payload.get("current_node"),
+        thread_id=payload.get("thread_id"),
+    )
 
 
-@router.get("/{session_id}/report")
-async def get_research_report(session_id: str):
-    """获取研究报告 — Phase 3 实现"""
-    # TODO: Phase 3
-    raise NotImplementedError
+@router.get("/{session_id}/report", response_model=ResearchReportResponse)
+async def get_research_report(
+    session_id: str,
+    current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ResearchReportResponse:
+    session = await db.get(LearningSession, UUID(session_id))
+    if session is None or session.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    if not session.final_report:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Research report not ready")
+
+    return ResearchReportResponse(
+        session_id=session_id,
+        topic=session.topic,
+        final_report=session.final_report,
+        completed_at=session.completed_at,
+    )

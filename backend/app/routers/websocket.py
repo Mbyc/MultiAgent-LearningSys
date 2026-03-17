@@ -1,53 +1,52 @@
-"""WebSocket 实时进度推送
+"""WebSocket progress streaming."""
 
-WS /ws/{session_id} — 订阅会话进度事件
+from __future__ import annotations
 
-实现细节：Phase 1 (T1.5)
-"""
+import asyncio
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from app.core.runtime_state import stream_channel
 
 router = APIRouter()
 
 
 class ConnectionManager:
-    """管理活跃 WebSocket 连接"""
+    """Track active websocket connections by session id."""
 
     def __init__(self) -> None:
         self.active_connections: dict[str, list[WebSocket]] = {}
 
     async def connect(self, session_id: str, websocket: WebSocket) -> None:
         await websocket.accept()
-        if session_id not in self.active_connections:
-            self.active_connections[session_id] = []
-        self.active_connections[session_id].append(websocket)
+        self.active_connections.setdefault(session_id, []).append(websocket)
 
     def disconnect(self, session_id: str, websocket: WebSocket) -> None:
-        if session_id in self.active_connections:
+        if session_id not in self.active_connections:
+            return
+        if websocket in self.active_connections[session_id]:
             self.active_connections[session_id].remove(websocket)
-            if not self.active_connections[session_id]:
-                del self.active_connections[session_id]
-
-    async def broadcast(self, session_id: str, message: str) -> None:
-        for connection in self.active_connections.get(session_id, []):
-            await connection.send_text(message)
+        if not self.active_connections[session_id]:
+            self.active_connections.pop(session_id, None)
 
 
 manager = ConnectionManager()
 
 
+async def _forward_messages(websocket: WebSocket, session_id: str) -> None:
+    async for message in stream_channel(f"progress:{session_id}"):
+        await websocket.send_text(message)
+
+
 @router.websocket("/ws/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str) -> None:
-    """WebSocket 端点 — 订阅指定会话的进度事件
-
-    Phase 1 (T1.5): 接入 Redis pub/sub 实时转发
-    """
+    """Forward session progress events to connected clients."""
     await manager.connect(session_id, websocket)
+    forward_task = asyncio.create_task(_forward_messages(websocket, session_id))
     try:
         while True:
-            # 保持连接，等待服务端推送
-            data = await websocket.receive_text()
-            # Echo back for connection testing
-            await websocket.send_text(f"received: {data}")
+            await websocket.receive_text()
     except WebSocketDisconnect:
         manager.disconnect(session_id, websocket)
+    finally:
+        forward_task.cancel()

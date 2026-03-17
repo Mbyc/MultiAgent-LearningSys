@@ -1,85 +1,171 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { FormEvent, useState } from 'react'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+
 import { useAuthStore } from '@/stores/authStore'
 
-/** 登录页面 — 完整实现见 Phase 4 (T4.1) */
+type AuthMode = 'login' | 'register'
+
 export default function LoginPage() {
-  const [email, setEmail]       = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError]       = useState<string | null>(null)
-  const [loading, setLoading]   = useState(false)
-
-  const login    = useAuthStore((s) => s.login)
   const navigate = useNavigate()
+  const location = useLocation()
+  const login = useAuthStore((state) => state.login)
+  const register = useAuthStore((state) => state.register)
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated)()
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const [mode, setMode] = useState<AuthMode>('login')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  if (isAuthenticated) {
+    return <Navigate to="/app/dashboard" replace />
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     setError(null)
-    setLoading(true)
+    setIsSubmitting(true)
+
     try {
-      await login(email, password)
-      navigate('/app', { replace: true })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '登录失败，请稍后重试')
+      if (mode === 'login') {
+        await login(email, password)
+      } else {
+        await register(email, password)
+      }
+
+      const nextPath =
+        (location.state as { from?: string } | null)?.from ?? '/app/dashboard'
+      navigate(nextPath, { replace: true })
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : 'Authentication failed.')
     } finally {
-      setLoading(false)
+      setIsSubmitting(false)
     }
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
-      <div className="bg-white rounded-2xl shadow-lg p-8 w-full max-w-md">
-        <div className="text-center mb-8">
-          <h1 className="text-2xl font-bold text-gray-800">模块化多智能体</h1>
-          <p className="text-gray-500 mt-1 text-sm">辅助学习系统</p>
-        </div>
+    <div className="login-layout min-h-screen px-4 py-10">
+      <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[1.15fr_0.85fr]">
+        <section className="glass-panel rounded-[32px] p-8 md:p-12">
+          <p className="text-xs uppercase tracking-[0.35em] text-slate-500">AI Learning System</p>
+          <h1 className="mt-4 max-w-xl text-4xl font-semibold leading-tight text-slate-950 md:text-5xl">
+            Turn research, explanation, and mastery tracking into one workflow.
+          </h1>
+          <p className="mt-5 max-w-2xl text-base leading-7 text-slate-600">
+            The backend stack is already live. This client now wires login, research sessions,
+            Feynman practice, and the knowledge graph into the same runtime.
+          </p>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              邮箱
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm
-                         focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="your@email.com"
-            />
+          <div className="mt-10 grid gap-4 md:grid-cols-3">
+            {[
+              {
+                title: 'Research agent',
+                body: 'Start a topic run and watch session progress update in real time.',
+              },
+              {
+                title: 'Feynman loop',
+                body: 'Practice an explanation and capture the tutor response after each turn.',
+              },
+              {
+                title: 'Knowledge map',
+                body: 'Inspect node mastery, detail summaries, and the review queue.',
+              },
+            ].map((item) => (
+              <article key={item.title} className="rounded-3xl bg-white/70 p-5 shadow-sm">
+                <h2 className="text-lg font-semibold text-slate-900">{item.title}</h2>
+                <p className="mt-3 text-sm leading-6 text-slate-600">{item.body}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="glass-panel rounded-[32px] p-8 md:p-10">
+          <div className="inline-flex rounded-full bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => setMode('login')}
+              className={[
+                'rounded-full px-4 py-2 text-sm font-medium transition',
+                mode === 'login'
+                  ? 'bg-slate-950 text-white'
+                  : 'text-slate-600 hover:text-slate-900',
+              ].join(' ')}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('register')}
+              className={[
+                'rounded-full px-4 py-2 text-sm font-medium transition',
+                mode === 'register'
+                  ? 'bg-slate-950 text-white'
+                  : 'text-slate-600 hover:text-slate-900',
+              ].join(' ')}
+            >
+              Create account
+            </button>
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              密码
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={6}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm
-                         focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="••••••••"
-            />
+          <div className="mt-8">
+            <h2 className="text-2xl font-semibold text-slate-950">
+              {mode === 'login' ? 'Welcome back' : 'Create your workspace'}
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              {mode === 'login'
+                ? 'Use the credentials from the backend you already registered.'
+                : 'Registration immediately issues access and refresh tokens.'}
+            </p>
           </div>
 
-          {error && (
-            <p className="text-red-500 text-sm bg-red-50 px-3 py-2 rounded-lg">{error}</p>
-          )}
+          <form className="mt-8 space-y-5" onSubmit={(event) => void handleSubmit(event)}>
+            <label className="block">
+              <span className="mb-2 block text-sm font-medium text-slate-700">Email</span>
+              <input
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                required
+                autoComplete="email"
+                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-slate-950"
+                placeholder="learner@example.com"
+              />
+            </label>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-blue-600 text-white py-2 rounded-lg text-sm font-medium
-                       hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed
-                       transition-colors"
-          >
-            {loading ? '登录中...' : '登录'}
-          </button>
-        </form>
+            <label className="block">
+              <span className="mb-2 block text-sm font-medium text-slate-700">Password</span>
+              <input
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+                minLength={6}
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-slate-950"
+                placeholder="At least 6 characters"
+              />
+            </label>
+
+            {error ? (
+              <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                {error}
+              </div>
+            ) : null}
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="inline-flex w-full items-center justify-center rounded-2xl bg-slate-950 px-4 py-3 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isSubmitting
+                ? 'Working...'
+                : mode === 'login'
+                  ? 'Sign in'
+                  : 'Create account'}
+            </button>
+          </form>
+        </section>
       </div>
     </div>
   )

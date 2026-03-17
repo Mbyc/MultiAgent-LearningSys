@@ -1,18 +1,102 @@
-"""总结 Agent — StateGraph
+"""Summary agent state graph."""
 
-节点顺序：
-  extract_key_insights → generate_teaching_note →
-  store_summary → update_knowledge_node
+from __future__ import annotations
 
-实现阶段：Phase 3 (T3.4)
-"""
+from hashlib import sha256
+from typing import Any
+from uuid import UUID
 
-# TODO: Phase 3 (T3.4) — 实现总结 Agent StateGraph
-#
-# from langgraph.graph import StateGraph, END
-# from app.agents.shared_state import SummaryState
-#
-# def build_summary_graph(llm, mcp_client):
-#     graph = StateGraph(SummaryState)
-#     # ... 添加节点和边
-#     return graph.compile()
+from langgraph.graph import END, StateGraph
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.shared_state import SummaryState
+from app.agents.utils import call_llm_text, split_sentences
+from app.core.mcp_client import get_mcp_client
+from app.models.orm import KnowledgeNode
+
+
+def build_summary_graph(
+    llm: Any = None,
+    mcp_client: Any = None,
+    db: AsyncSession | None = None,
+):
+    """Build the summary graph."""
+    mcp_client = mcp_client or get_mcp_client()
+
+    async def extract_key_insights(state: SummaryState) -> dict[str, Any]:
+        collected: list[str] = []
+        for message in state["messages"]:
+            if message.get("speaker") != "user":
+                continue
+            for sentence in split_sentences(str(message.get("content", ""))):
+                if sentence not in collected:
+                    collected.append(sentence)
+                if len(collected) >= 3:
+                    break
+            if len(collected) >= 3:
+                break
+        if not collected:
+            collected = [f"Key explanation about {state['topic']}."]
+        return {"key_insights": collected}
+
+    async def generate_teaching_note(state: SummaryState) -> dict[str, Any]:
+        fallback = (
+            f"# {state['topic']}\n\n"
+            "## Key Insights\n"
+            + "\n".join(f"- {item}" for item in state["key_insights"])
+            + "\n\n## Next Step\nReview the weak points and explain them again with examples."
+        )
+        teaching_note = await call_llm_text(
+            llm=llm,
+            prompt=(
+                f"Generate a concise teaching note for topic '{state['topic']}' using these insights: "
+                f"{state['key_insights']}"
+            ),
+            node_name="generate_teaching_note",
+            fallback=fallback,
+        )
+        return {"teaching_note": teaching_note}
+
+    async def store_summary(state: SummaryState) -> dict[str, Any]:
+        document_id = sha256(state["teaching_note"].encode("utf-8")).hexdigest()
+        vector_id = await mcp_client.call_tool(
+            "kb",
+            "store_knowledge",
+            {
+                "content": state["teaching_note"],
+                "user_id": state["user_id"],
+                "metadata": {
+                    "thread_id": state["thread_id"],
+                    "knowledge_node_id": state["knowledge_node_id"],
+                    "topic": state["topic"],
+                    "chunk_type": "summary",
+                },
+                "document_id": document_id,
+            },
+        )
+        return {"stored_vector_ids": [str(vector_id)]}
+
+    async def update_knowledge_node(state: SummaryState) -> dict[str, Any]:
+        if db is None:
+            return {}
+        node = await db.get(KnowledgeNode, UUID(state["knowledge_node_id"]))
+        if node is None:
+            return {}
+        metadata = dict(node.node_metadata or {})
+        metadata["summary"] = state["teaching_note"]
+        node.node_metadata = metadata
+        await db.commit()
+        return {}
+
+    graph = StateGraph(SummaryState)
+    graph.add_node("extract_key_insights", extract_key_insights)
+    graph.add_node("generate_teaching_note", generate_teaching_note)
+    graph.add_node("store_summary", store_summary)
+    graph.add_node("update_knowledge_node", update_knowledge_node)
+
+    graph.set_entry_point("extract_key_insights")
+    graph.add_edge("extract_key_insights", "generate_teaching_note")
+    graph.add_edge("generate_teaching_note", "store_summary")
+    graph.add_edge("store_summary", "update_knowledge_node")
+    graph.add_edge("update_knowledge_node", END)
+    return graph.compile()

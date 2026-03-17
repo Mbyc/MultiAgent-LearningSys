@@ -1,41 +1,44 @@
-"""认证路由
+"""Authentication API routes."""
 
-POST /auth/register  — 用户注册
-POST /auth/login     — 用户登录，返回 Access + Refresh Token
-POST /auth/refresh   — 刷新 Access Token
-POST /auth/logout    — 登出（将 Refresh Token 加入黑名单）
+from __future__ import annotations
 
-实现细节：Phase 1 (T1.1)
-"""
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.models.schemas import LoginRequest, RefreshRequest, RegisterRequest, TokenResponse
+from app.services.auth_service import login_user, logout_user, refresh_tokens, register_user
 
 router = APIRouter()
 
 
-@router.post("/register")
-async def register():
-    """用户注册 — Phase 1 (T1.1) 实现"""
-    # TODO: Phase 1 (T1.1)
-    raise NotImplementedError
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def register(
+    payload: RegisterRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse:
+    return TokenResponse(**(await register_user(payload.email, payload.password, db)))
 
 
-@router.post("/login")
-async def login():
-    """用户登录 — Phase 1 (T1.1) 实现"""
-    # TODO: Phase 1 (T1.1)
-    raise NotImplementedError
+@router.post("/login", response_model=TokenResponse)
+async def login(
+    payload: LoginRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse:
+    return TokenResponse(**(await login_user(payload.email, payload.password, db)))
 
 
-@router.post("/refresh")
-async def refresh_token():
-    """刷新 Access Token — Phase 1 (T1.1) 实现"""
-    # TODO: Phase 1 (T1.1)
-    raise NotImplementedError
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh_token(
+    payload: RefreshRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> TokenResponse:
+    return TokenResponse(**(await refresh_tokens(payload.refresh_token, db)))
 
 
-@router.post("/logout")
-async def logout():
-    """登出 — Phase 1 (T1.1) 实现"""
-    # TODO: Phase 1 (T1.1)
-    raise NotImplementedError
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(payload: RefreshRequest) -> Response:
+    await logout_user(payload.refresh_token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,29 +1,28 @@
-"""数据库连接配置
-
-AsyncEngine + AsyncSession 工厂，供所有数据库操作使用。
-ORM Base 类在此定义，所有 ORM 模型须继承自 Base。
-"""
+"""Database engine and session factory."""
 
 from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 
 
 class Base(DeclarativeBase):
-    """SQLAlchemy ORM 基类，所有 ORM 模型须继承此类"""
-    pass
+    """Base class for all ORM models."""
 
 
-engine = create_async_engine(
-    settings.DATABASE_URL,
-    echo=settings.APP_ENV == "development",
-    pool_size=10,
-    max_overflow=20,
-    pool_pre_ping=True,
-)
+engine_kwargs: dict[str, object] = {
+    "echo": settings.APP_ENV == "development",
+    "pool_pre_ping": True,
+}
+if not settings.DATABASE_URL.startswith("sqlite"):
+    # Celery tasks call asyncio.run() per task, which creates a fresh event loop.
+    # Reusing asyncpg pooled connections across loops causes "attached to a different loop" failures.
+    engine_kwargs["poolclass"] = NullPool
+
+engine = create_async_engine(settings.DATABASE_URL, **engine_kwargs)
 
 AsyncSessionLocal = async_sessionmaker(
     engine,
@@ -33,7 +32,7 @@ AsyncSessionLocal = async_sessionmaker(
 
 
 async def get_db() -> AsyncSession:
-    """FastAPI Depends 注入用的异步数据库会话生成器"""
+    """Yield a transactional async session."""
     async with AsyncSessionLocal() as session:
         try:
             yield session

@@ -1,40 +1,72 @@
-"""搜索 MCP Server
+"""Web search MCP server."""
 
-使用 FastMCP 框架，transport 为 stdio。
+from __future__ import annotations
 
-工具列表（见 specs/0002-design.md §6.3）：
-  - web_search      调用 Tavily API 执行网络搜索
-  - fetch_and_parse 抓取网页并清洗为纯文本
+import re
 
-实现阶段：Phase 2 (T2.2)
-"""
-
+import httpx
 from mcp.server.fastmcp import FastMCP
+
+from app.core.config import settings
 
 mcp = FastMCP("web-search")
 
 
+def _strip_html(content: str) -> str:
+    text = re.sub(r"<script.*?>.*?</script>", " ", content, flags=re.I | re.S)
+    text = re.sub(r"<style.*?>.*?</style>", " ", text, flags=re.I | re.S)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 @mcp.tool()
 async def web_search(query: str, num_results: int = 10) -> list[dict]:
-    """调用 Tavily Search API 执行网络搜索，返回标题+摘要+URL
+    """Search the web via Tavily when configured, otherwise return deterministic mock results."""
+    capped_results = max(1, min(num_results, 10))
+    if not settings.TAVILY_API_KEY:
+        return [
+            {
+                "title": f"{query} - result {index + 1}",
+                "url": f"https://example.com/search/{index + 1}",
+                "snippet": f"Placeholder search result for '{query}' generated locally.",
+            }
+            for index in range(capped_results)
+        ]
 
-    Args:
-        query: 搜索查询
-        num_results: 返回结果数量（最多 10）
-    """
-    # TODO: Phase 2 (T2.2) — 调用 Tavily API
-    return []
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                "https://api.tavily.com/search",
+                json={
+                    "api_key": settings.TAVILY_API_KEY,
+                    "query": query,
+                    "max_results": capped_results,
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+            return [
+                {
+                    "title": item.get("title", ""),
+                    "url": item.get("url", ""),
+                    "snippet": item.get("content", ""),
+                }
+                for item in payload.get("results", [])
+            ]
+    except Exception:
+        return []
 
 
 @mcp.tool()
 async def fetch_and_parse(url: str) -> str:
-    """抓取网页内容并使用 httpx + BeautifulSoup 清洗为纯文本
-
-    Args:
-        url: 要抓取的网页 URL
-    """
-    # TODO: Phase 2 (T2.2) — httpx 抓取 + BeautifulSoup 清洗
-    return ""
+    """Fetch a URL and return cleaned text."""
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            response = await client.get(url)
+            response.raise_for_status()
+            return _strip_html(response.text)
+    except Exception:
+        return ""
 
 
 if __name__ == "__main__":

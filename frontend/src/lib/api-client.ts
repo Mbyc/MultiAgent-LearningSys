@@ -1,57 +1,95 @@
-/**
- * 基础 API 客户端
- *
- * 提供带 JWT 自动注入和 401 自动刷新的 fetch 封装。
- * 完整实现见 Phase 4 (T4.1)。
- */
+import { useAuthStore } from '@/stores/authStore'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 
-/** 从 authStore 懒加载 accessToken，避免循环依赖 */
-function getAccessToken(): string | null {
-  // 直接从 localStorage 读取，避免 Zustand 循环依赖
-  try {
-    const raw = localStorage.getItem('auth-store')
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as { state?: { accessToken?: string } }
-    return parsed.state?.accessToken ?? null
-  } catch {
-    return null
+export class ApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
   }
 }
 
-async function refreshAccessToken(): Promise<string | null> {
-  // TODO: Phase 4 (T4.1) — 实现 Refresh Token 流程
-  return null
+function buildUrl(path: string) {
+  return `${API_BASE_URL}${path}`
 }
 
-/** 带 JWT 注入的 fetch，401 时自动尝试刷新 */
+export async function parseError(response: Response) {
+  try {
+    const payload = (await response.json()) as {
+      detail?: string
+      message?: string
+    }
+    return payload.detail ?? payload.message ?? `${response.status} ${response.statusText}`
+  } catch {
+    return `${response.status} ${response.statusText}`.trim() || 'Request failed'
+  }
+}
+
+async function rawRequest(path: string, init: RequestInit = {}) {
+  return fetch(buildUrl(path), init)
+}
+
+let refreshPromise: Promise<string | null> | null = null
+
+async function refreshAccessToken() {
+  if (!refreshPromise) {
+    refreshPromise = useAuthStore.getState().refresh().finally(() => {
+      refreshPromise = null
+    })
+  }
+
+  return refreshPromise
+}
+
 export async function fetchWithAuth(
   path: string,
   options: RequestInit = {},
+  allowRefresh = true,
 ): Promise<Response> {
-  const token = getAccessToken()
   const headers = new Headers(options.headers)
+  const { accessToken } = useAuthStore.getState()
 
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`)
+  if (accessToken) {
+    headers.set('Authorization', `Bearer ${accessToken}`)
   }
 
-  let response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers })
+  let response = await rawRequest(path, { ...options, headers })
 
-  // 401：尝试刷新 token 后重试一次
-  if (response.status === 401) {
-    const newToken = await refreshAccessToken()
-    if (newToken) {
-      headers.set('Authorization', `Bearer ${newToken}`)
-      response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers })
+  if (response.status === 401 && allowRefresh && !path.startsWith('/auth/')) {
+    const nextAccessToken = await refreshAccessToken()
+    if (!nextAccessToken) {
+      return response
     }
+
+    headers.set('Authorization', `Bearer ${nextAccessToken}`)
+    response = await rawRequest(path, { ...options, headers })
   }
 
   return response
 }
 
-/** 便捷方法封装 */
+export async function requestJson<T>(path: string, init: RequestInit = {}) {
+  const response = await rawRequest(path, init)
+  if (!response.ok) {
+    throw new ApiError(response.status, await parseError(response))
+  }
+  return (await response.json()) as T
+}
+
+export async function requestJsonWithAuth<T>(path: string, init: RequestInit = {}) {
+  const response = await fetchWithAuth(path, init)
+  if (!response.ok) {
+    if (response.status === 401) {
+      useAuthStore.getState().clearSession()
+    }
+    throw new ApiError(response.status, await parseError(response))
+  }
+  return (await response.json()) as T
+}
+
 export const api = {
   get: (path: string) =>
     fetchWithAuth(path, { method: 'GET' }),
@@ -72,4 +110,6 @@ export const api = {
 
   delete: (path: string) =>
     fetchWithAuth(path, { method: 'DELETE' }),
+
+  rawRequest,
 }

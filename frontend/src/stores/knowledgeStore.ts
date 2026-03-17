@@ -1,20 +1,15 @@
-/**
- * 知识导图状态管理（Zustand）
- *
- * 完整实现见 Phase 5 (T5.3)
- */
-
 import { create } from 'zustand'
-import { api } from '@/lib/api-client'
+
+import { requestJsonWithAuth } from '@/lib/api-client'
 
 export interface KnowledgeNode {
   id: string
   title: string
   level: 'core' | 'foundation' | 'application'
-  mastery: number        // P(L_t)，0.0~1.0
+  mastery: number
   needsReview: boolean
   position: { x: number; y: number }
-  parentId?: string
+  parentId: string | null
 }
 
 export interface KnowledgeEdge {
@@ -24,65 +19,190 @@ export interface KnowledgeEdge {
   edgeType: 'dependency' | 'prerequisite'
 }
 
+export interface BKTState {
+  knowledgeNodeId: string
+  pLt: number
+  pL0: number
+  pT: number
+  pG: number
+  pS: number
+  interactionCount: number
+  lastInteraction: string | null
+  needsReview: boolean
+}
+
+export interface KnowledgeNodeDetail {
+  node: KnowledgeNode
+  bktState: BKTState | null
+  summary: string | null
+  metadata: Record<string, unknown>
+}
+
+export interface ReviewQueueItem {
+  id: string
+  knowledgeNodeId: string
+  title: string
+  scheduledAt: string
+  status: string
+}
+
+interface KnowledgeMapResponse {
+  nodes: Array<{
+    id: string
+    title: string
+    level: KnowledgeNode['level']
+    mastery: number
+    needs_review: boolean
+    position: { x: number; y: number }
+    parent_id?: string | null
+  }>
+  edges: Array<{
+    id: string
+    source: string
+    target: string
+    edge_type: KnowledgeEdge['edgeType']
+  }>
+}
+
+interface KnowledgeNodeDetailResponse {
+  node: KnowledgeMapResponse['nodes'][number]
+  bkt_state: {
+    knowledge_node_id: string
+    p_lt: number
+    p_l0: number
+    p_t: number
+    p_g: number
+    p_s: number
+    interaction_count: number
+    last_interaction: string | null
+    needs_review: boolean
+  } | null
+  summary: string | null
+  metadata: Record<string, unknown>
+}
+
+interface ReviewQueueResponse {
+  items: Array<{
+    id: string
+    knowledge_node_id: string
+    title: string
+    scheduled_at: string
+    status: string
+  }>
+}
+
 interface KnowledgeState {
   nodes: KnowledgeNode[]
   edges: KnowledgeEdge[]
+  reviewQueue: ReviewQueueItem[]
   selectedNodeId: string | null
+  selectedNodeDetail: KnowledgeNodeDetail | null
+  error: string | null
   fetchMap: () => Promise<void>
-  updateBKT: (nodeId: string, mastery: number) => void
+  fetchReviewQueue: () => Promise<void>
+  fetchNodeDetail: (nodeId: string) => Promise<void>
   setSelectedNode: (nodeId: string | null) => void
+  clearError: () => void
+}
+
+function toNode(node: KnowledgeMapResponse['nodes'][number]): KnowledgeNode {
+  return {
+    id: node.id,
+    title: node.title,
+    level: node.level,
+    mastery: node.mastery,
+    needsReview: node.needs_review,
+    position: node.position,
+    parentId: node.parent_id ?? null,
+  }
 }
 
 export const useKnowledgeStore = create<KnowledgeState>()((set) => ({
   nodes: [],
   edges: [],
+  reviewQueue: [],
   selectedNodeId: null,
+  selectedNodeDetail: null,
+  error: null,
 
   fetchMap: async () => {
-    const response = await api.get('/api/knowledge/map')
-    if (!response.ok) return
-    const data = await response.json() as {
-      nodes: Array<{
-        id: string
-        title: string
-        level: string
-        mastery: number
-        needs_review: boolean
-        position: { x: number; y: number }
-        parent_id?: string
-      }>
-      edges: Array<{
-        id: string
-        source: string
-        target: string
-        edge_type: string
-      }>
+    try {
+      const payload = await requestJsonWithAuth<KnowledgeMapResponse>('/api/knowledge/map')
+      set({
+        nodes: payload.nodes.map(toNode),
+        edges: payload.edges.map((edge) => ({
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          edgeType: edge.edge_type,
+        })),
+        error: null,
+      })
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Failed to load knowledge map.',
+      })
     }
-    set({
-      nodes: data.nodes.map((n) => ({
-        id: n.id,
-        title: n.title,
-        level: n.level as KnowledgeNode['level'],
-        mastery: n.mastery,
-        needsReview: n.needs_review,
-        position: n.position,
-        parentId: n.parent_id,
-      })),
-      edges: data.edges.map((e) => ({
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        edgeType: e.edge_type as KnowledgeEdge['edgeType'],
-      })),
-    })
   },
 
-  updateBKT: (nodeId, mastery) =>
-    set((state) => ({
-      nodes: state.nodes.map((n) =>
-        n.id === nodeId ? { ...n, mastery, needsReview: mastery < 0.75 } : n,
-      ),
-    })),
+  fetchReviewQueue: async () => {
+    try {
+      const payload = await requestJsonWithAuth<ReviewQueueResponse>('/api/knowledge/review-queue')
+      set({
+        reviewQueue: payload.items.map((item) => ({
+          id: item.id,
+          knowledgeNodeId: item.knowledge_node_id,
+          title: item.title,
+          scheduledAt: item.scheduled_at,
+          status: item.status,
+        })),
+        error: null,
+      })
+    } catch (error) {
+      set({
+        error: error instanceof Error ? error.message : 'Failed to load review queue.',
+      })
+    }
+  },
+
+  fetchNodeDetail: async (nodeId) => {
+    set({ selectedNodeId: nodeId })
+
+    try {
+      const payload = await requestJsonWithAuth<KnowledgeNodeDetailResponse>(
+        `/api/knowledge/nodes/${nodeId}`,
+      )
+
+      set({
+        selectedNodeDetail: {
+          node: toNode(payload.node),
+          bktState: payload.bkt_state
+            ? {
+                knowledgeNodeId: payload.bkt_state.knowledge_node_id,
+                pLt: payload.bkt_state.p_lt,
+                pL0: payload.bkt_state.p_l0,
+                pT: payload.bkt_state.p_t,
+                pG: payload.bkt_state.p_g,
+                pS: payload.bkt_state.p_s,
+                interactionCount: payload.bkt_state.interaction_count,
+                lastInteraction: payload.bkt_state.last_interaction,
+                needsReview: payload.bkt_state.needs_review,
+              }
+            : null,
+          summary: payload.summary,
+          metadata: payload.metadata,
+        },
+        error: null,
+      })
+    } catch (error) {
+      set({
+        selectedNodeDetail: null,
+        error: error instanceof Error ? error.message : 'Failed to load node details.',
+      })
+    }
+  },
 
   setSelectedNode: (nodeId) => set({ selectedNodeId: nodeId }),
+
+  clearError: () => set({ error: null }),
 }))

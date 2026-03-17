@@ -31,6 +31,7 @@ dependencies = [
     # Validation & config
     "pydantic>=2.10",
     "pydantic-settings>=2.0",
+    "email-validator>=2.2.0",
     # Embedding
     "sentence-transformers>=3.0",
 ]
@@ -57,6 +58,18 @@ speech = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "app",
+    "tests",
+    "alembic",
+    "pyproject.toml",
+    "alembic.ini",
+]
 
 [tool.ruff]
 target-version = "py312"

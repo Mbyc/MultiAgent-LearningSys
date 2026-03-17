@@ -1,75 +1,199 @@
-/**
- * 深度研究会话状态管理（Zustand）
- *
- * 完整实现见 Phase 5 (T5.1)
- */
-
 import { create } from 'zustand'
-import { api } from '@/lib/api-client'
+import { createJSONStorage, persist } from 'zustand/middleware'
+
+import { ApiError, requestJsonWithAuth } from '@/lib/api-client'
+
+type ResearchStatus = 'pending' | 'running' | 'completed' | 'failed'
+
+interface StartResearchResponse {
+  session_id: string
+  thread_id: string
+  is_cold_start: boolean
+  message: string
+}
+
+interface ResearchStatusResponse {
+  session_id: string
+  status: ResearchStatus
+  progress_pct: number
+  current_node: string | null
+  thread_id: string | null
+}
+
+interface ResearchReportResponse {
+  session_id: string
+  topic: string
+  final_report: string
+  completed_at: string | null
+}
 
 export interface ResearchSession {
   sessionId: string
   threadId: string
   topic: string
-  status: 'pending' | 'running' | 'completed' | 'failed'
+  status: ResearchStatus
   progressPct: number
+  currentNode: string | null
   report: string | null
   isColdStart: boolean
+  statusMessage: string | null
+  completedAt: string | null
+}
+
+interface ResearchProgressEvent {
+  session_id?: string
+  thread_id?: string | null
+  status?: ResearchStatus
+  progress_pct?: number
+  current_node?: string | null
+  message?: string
 }
 
 interface ResearchState {
   sessions: ResearchSession[]
   currentSessionId: string | null
+  error: string | null
   startResearch: (topic: string) => Promise<ResearchSession>
   setCurrentSession: (sessionId: string | null) => void
-  updateProgress: (sessionId: string, pct: number) => void
-  setReport: (sessionId: string, report: string) => void
+  applyProgress: (payload: ResearchProgressEvent) => void
+  syncSession: (sessionId: string) => Promise<void>
+  fetchReport: (sessionId: string) => Promise<string | null>
+  clearError: () => void
 }
 
-export const useResearchStore = create<ResearchState>()((set) => ({
-  sessions: [],
-  currentSessionId: null,
+function mergeSession(
+  sessions: ResearchSession[],
+  sessionId: string,
+  mutate: (session: ResearchSession) => ResearchSession,
+) {
+  return sessions.map((session) =>
+    session.sessionId === sessionId ? mutate(session) : session,
+  )
+}
 
-  startResearch: async (topic: string) => {
-    const response = await api.post('/api/research/start', { topic })
-    if (!response.ok) throw new Error('启动研究失败')
-    const data = await response.json() as {
-      session_id: string
-      thread_id: string
-      is_cold_start: boolean
-      message: string
-    }
-    const session: ResearchSession = {
-      sessionId: data.session_id,
-      threadId: data.thread_id,
-      topic,
-      status: 'pending',
-      progressPct: 0,
-      report: null,
-      isColdStart: data.is_cold_start,
-    }
-    set((state) => ({
-      sessions: [...state.sessions, session],
-      currentSessionId: session.sessionId,
-    }))
-    return session
-  },
+export const useResearchStore = create<ResearchState>()(
+  persist(
+    (set, get) => ({
+      sessions: [],
+      currentSessionId: null,
+      error: null,
 
-  setCurrentSession: (sessionId) => set({ currentSessionId: sessionId }),
+      startResearch: async (topic) => {
+        const payload = await requestJsonWithAuth<StartResearchResponse>('/api/research/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic }),
+        })
 
-  updateProgress: (sessionId, pct) =>
-    set((state) => ({
-      sessions: state.sessions.map((s) =>
-        s.sessionId === sessionId
-          ? { ...s, progressPct: pct, status: pct === 100 ? 'completed' : 'running' }
-          : s,
-      ),
-    })),
+        const nextSession: ResearchSession = {
+          sessionId: payload.session_id,
+          threadId: payload.thread_id,
+          topic,
+          status: 'pending',
+          progressPct: 0,
+          currentNode: 'queued',
+          report: null,
+          isColdStart: payload.is_cold_start,
+          statusMessage: payload.message,
+          completedAt: null,
+        }
 
-  setReport: (sessionId, report) =>
-    set((state) => ({
-      sessions: state.sessions.map((s) =>
-        s.sessionId === sessionId ? { ...s, report, status: 'completed' } : s,
-      ),
-    })),
-}))
+        set((state) => ({
+          sessions: [nextSession, ...state.sessions.filter((item) => item.sessionId !== nextSession.sessionId)],
+          currentSessionId: nextSession.sessionId,
+          error: null,
+        }))
+
+        return nextSession
+      },
+
+      setCurrentSession: (sessionId) => set({ currentSessionId: sessionId }),
+
+      applyProgress: (payload) => {
+        const sessionId = payload.session_id
+        if (!sessionId) {
+          return
+        }
+
+        set((state) => ({
+          sessions: mergeSession(state.sessions, sessionId, (session) => ({
+            ...session,
+            threadId: payload.thread_id ?? session.threadId,
+            status: payload.status ?? session.status,
+            progressPct: payload.progress_pct ?? session.progressPct,
+            currentNode: payload.current_node ?? session.currentNode,
+            statusMessage: payload.message ?? session.statusMessage,
+          })),
+        }))
+      },
+
+      syncSession: async (sessionId) => {
+        try {
+          const payload = await requestJsonWithAuth<ResearchStatusResponse>(
+            `/api/research/${sessionId}/status`,
+          )
+
+          set((state) => ({
+            sessions: mergeSession(state.sessions, sessionId, (session) => ({
+              ...session,
+              threadId: payload.thread_id ?? session.threadId,
+              status: payload.status,
+              progressPct: payload.progress_pct,
+              currentNode: payload.current_node,
+            })),
+            error: null,
+          }))
+
+          if (payload.status === 'completed') {
+            await get().fetchReport(sessionId)
+          }
+        } catch (error) {
+          set({
+            error: error instanceof Error ? error.message : 'Failed to sync research session.',
+          })
+        }
+      },
+
+      fetchReport: async (sessionId) => {
+        try {
+          const payload = await requestJsonWithAuth<ResearchReportResponse>(
+            `/api/research/${sessionId}/report`,
+          )
+
+          set((state) => ({
+            sessions: mergeSession(state.sessions, sessionId, (session) => ({
+              ...session,
+              topic: payload.topic,
+              report: payload.final_report,
+              status: 'completed',
+              progressPct: 100,
+              currentNode: 'notify_complete',
+              completedAt: payload.completed_at,
+            })),
+            error: null,
+          }))
+
+          return payload.final_report
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404) {
+            return null
+          }
+          set({
+            error: error instanceof Error ? error.message : 'Failed to load research report.',
+          })
+          return null
+        }
+      },
+
+      clearError: () => set({ error: null }),
+    }),
+    {
+      name: 'research-store',
+      storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({
+        sessions: state.sessions,
+        currentSessionId: state.currentSessionId,
+      }),
+    },
+  ),
+)

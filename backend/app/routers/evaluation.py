@@ -1,17 +1,27 @@
-"""评估路由
+"""Evaluation routes."""
 
-GET /api/eval/bkt/{node_id} — 获取 BKT 状态
+from __future__ import annotations
 
-实现细节：Phase 3 (T3.5)
-"""
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.core.dependencies import CurrentUser
+from app.models.schemas import BKTStateResponse
+from app.services.bkt_service import get_bkt_state as get_bkt_state_service, serialize_bkt_state
 
 router = APIRouter()
 
 
-@router.get("/bkt/{node_id}")
-async def get_bkt_state(node_id: str):
-    """获取 BKT 掌握概率状态 — Phase 3 (T3.5) 实现"""
-    # TODO: Phase 3 (T3.5)
-    return {}
+@router.get("/bkt/{node_id}", response_model=BKTStateResponse)
+async def get_bkt_state(
+    node_id: str,
+    current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BKTStateResponse:
+    state = await get_bkt_state_service(str(current_user.id), node_id, db)
+    if state is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="BKT state not found")
+    return serialize_bkt_state(state)

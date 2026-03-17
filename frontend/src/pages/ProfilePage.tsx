@@ -1,37 +1,54 @@
 import { useAuthStore } from '@/stores/authStore'
 
-/** 用户设置页面 — 完整实现见 Phase 5 */
 export default function ProfilePage() {
-  const user = useAuthStore((s) => s.user)
+  const user = useAuthStore((state) => state.user)
+  const hasAccessToken = useAuthStore((state) => Boolean(state.accessToken))
+  const hasRefreshToken = useAuthStore((state) => Boolean(state.refreshToken))
 
   return (
-    <div className="p-6">
-      <h2 className="text-xl font-semibold text-gray-800 mb-6">个人设置</h2>
+    <div className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
+      <article className="glass-panel rounded-[28px] p-6">
+        <p className="text-xs uppercase tracking-[0.3em] text-slate-500">Identity</p>
+        <h3 className="mt-2 text-2xl font-semibold text-slate-950">Account snapshot</h3>
 
-      <div className="bg-white rounded-xl border border-gray-200 p-5 max-w-md">
-        <h3 className="font-medium text-gray-700 mb-4">账号信息</h3>
-        {user ? (
-          <div className="space-y-3">
-            <div>
-              <p className="text-xs text-gray-500">邮箱</p>
-              <p className="text-sm text-gray-800">{user.email}</p>
+        <dl className="mt-6 space-y-4">
+          {[
+            { label: 'User ID', value: user?.id ?? 'Unavailable' },
+            { label: 'Email', value: user?.email ?? 'Unavailable' },
+            { label: 'Access token', value: hasAccessToken ? 'Present' : 'Missing' },
+            { label: 'Refresh token', value: hasRefreshToken ? 'Present' : 'Missing' },
+          ].map((item) => (
+            <div key={item.label} className="rounded-3xl bg-white/70 px-4 py-4">
+              <dt className="text-xs uppercase tracking-[0.22em] text-slate-500">{item.label}</dt>
+              <dd className="mt-2 break-all text-sm font-medium text-slate-900">{item.value}</dd>
             </div>
-            <div>
-              <p className="text-xs text-gray-500">用户 ID</p>
-              <p className="text-sm text-gray-800 font-mono">{user.id}</p>
-            </div>
-          </div>
-        ) : (
-          <p className="text-sm text-gray-400">用户信息加载中…</p>
-        )}
-      </div>
+          ))}
+        </dl>
+      </article>
 
-      <div className="bg-white rounded-xl border border-gray-200 p-5 max-w-md mt-4">
-        <h3 className="font-medium text-gray-700 mb-2">语音输入设置</h3>
-        <p className="text-xs text-gray-400">
-          语音输入配置将在 Phase 5 (T5.2) 完整实现
-        </p>
-      </div>
+      <article className="glass-panel rounded-[28px] p-6">
+        <p className="text-xs uppercase tracking-[0.3em] text-slate-500">Environment</p>
+        <h3 className="mt-2 text-2xl font-semibold text-slate-950">Client runtime details</h3>
+
+        <div className="mt-6 grid gap-4 md:grid-cols-2">
+          {[
+            { label: 'Origin', value: window.location.origin },
+            { label: 'Pathname', value: window.location.pathname },
+            { label: 'User agent', value: navigator.userAgent },
+            { label: 'Language', value: navigator.language },
+          ].map((item) => (
+            <div key={item.label} className="rounded-3xl bg-white/70 px-4 py-4">
+              <div className="text-xs uppercase tracking-[0.22em] text-slate-500">{item.label}</div>
+              <div className="mt-2 break-all text-sm leading-6 text-slate-700">{item.value}</div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-6 rounded-3xl bg-slate-950 px-5 py-5 text-sm leading-7 text-slate-100">
+          This page is intentionally operational. It helps verify that auth persistence, route
+          protection, and the browser runtime are behaving correctly during integration checks.
+        </div>
+      </article>
     </div>
   )
 }

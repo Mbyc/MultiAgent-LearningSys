@@ -34,6 +34,7 @@ RUN uv pip install --system \
     "redis>=5.2" \
     "pydantic>=2.10" \
     "pydantic-settings>=2.0" \
+    "email-validator>=2.2.0" \
     "httpx>=0.27" \
     "python-multipart>=0.0.9" \
     "uvicorn[standard]>=0.30"
@@ -46,4 +47,3 @@ EXPOSE 8000
 
 # Start FastAPI server
 CMD ["fastapi", "run", "app/main.py", "--host", "0.0.0.0", "--port", "8000"]
-

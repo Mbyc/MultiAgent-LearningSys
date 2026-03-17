@@ -1,18 +1,19 @@
-"""Pydantic 请求/响应 Schema 定义
-
-见 specs/0002-design.md §11.2
-"""
+"""Pydantic request and response models."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
-from uuid import UUID
+from typing import Any, Optional
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
-# ─── 认证 Schema ─────────────────────────────────────────────────────────────
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    email: EmailStr
+
 
 class RegisterRequest(BaseModel):
     email: EmailStr
@@ -28,13 +29,12 @@ class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+    user: UserResponse
 
 
 class RefreshRequest(BaseModel):
     refresh_token: str
 
-
-# ─── 研究工作流 Schema ────────────────────────────────────────────────────────
 
 class StartResearchRequest(BaseModel):
     topic: str = Field(min_length=2, max_length=200)
@@ -52,6 +52,7 @@ class ResearchStatusResponse(BaseModel):
     status: str
     progress_pct: int
     current_node: Optional[str] = None
+    thread_id: Optional[str] = None
 
 
 class ResearchReportResponse(BaseModel):
@@ -60,8 +61,6 @@ class ResearchReportResponse(BaseModel):
     final_report: str
     completed_at: Optional[datetime]
 
-
-# ─── 费曼对话 Schema ──────────────────────────────────────────────────────────
 
 class StartFeynmanRequest(BaseModel):
     knowledge_node_id: str
@@ -94,15 +93,13 @@ class EndFeynmanResponse(BaseModel):
     message: str
 
 
-# ─── 知识管理 Schema ──────────────────────────────────────────────────────────
-
 class KnowledgeNodeDTO(BaseModel):
     id: str
     title: str
-    level: str               # "core" | "foundation" | "application"
-    mastery: float           # P(L_t)，0.0~1.0
+    level: str
+    mastery: float
     needs_review: bool
-    position: dict           # {x: float, y: float}
+    position: dict[str, float]
     parent_id: Optional[str] = None
 
 
@@ -110,7 +107,7 @@ class KnowledgeEdgeDTO(BaseModel):
     id: str
     source: str
     target: str
-    edge_type: str = "dependency"  # "dependency" | "prerequisite"
+    edge_type: str = "dependency"
 
 
 class KnowledgeMapResponse(BaseModel):
@@ -118,11 +115,9 @@ class KnowledgeMapResponse(BaseModel):
     edges: list[KnowledgeEdgeDTO]
 
 
-# ─── BKT Schema ──────────────────────────────────────────────────────────────
-
 class BKTStateResponse(BaseModel):
     knowledge_node_id: str
-    p_lt: float             # 当前掌握概率
+    p_lt: float
     p_l0: float
     p_t: float
     p_g: float
@@ -130,3 +125,26 @@ class BKTStateResponse(BaseModel):
     interaction_count: int
     last_interaction: Optional[datetime]
     needs_review: bool
+
+
+class KnowledgeNodeDetailResponse(BaseModel):
+    node: KnowledgeNodeDTO
+    bkt_state: Optional[BKTStateResponse] = None
+    summary: Optional[str] = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReviewQueueItemResponse(BaseModel):
+    id: str
+    knowledge_node_id: str
+    title: str
+    scheduled_at: datetime
+    status: str
+
+
+class ReviewQueueResponse(BaseModel):
+    items: list[ReviewQueueItemResponse]
+
+
+class MessageResponse(BaseModel):
+    message: str

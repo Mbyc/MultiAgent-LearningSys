@@ -1,0 +1,14 @@
+.git
+.gitignore
+.venv
+.uv-cache
+.pytest_cache
+pytest-cache-files-*
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.mypy_cache
+.ruff_cache
+tests
+.env

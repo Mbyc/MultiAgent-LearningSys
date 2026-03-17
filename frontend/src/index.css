@@ -1,29 +1,115 @@
 @import "tailwindcss";
 
-/* 全局样式 */
+:root {
+  color-scheme: light;
+  --page-ink: #0f172a;
+  --page-muted: #475569;
+  --page-line: rgba(148, 163, 184, 0.22);
+  --page-surface: rgba(255, 255, 255, 0.68);
+  --page-surface-strong: rgba(255, 255, 255, 0.92);
+  --page-shadow: 0 30px 80px rgba(15, 23, 42, 0.14);
+}
+
 * {
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  color: var(--page-ink);
+  font-family: "Aptos", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  background:
+    radial-gradient(circle at top left, rgba(56, 189, 248, 0.22), transparent 34%),
+    radial-gradient(circle at top right, rgba(251, 146, 60, 0.2), transparent 26%),
+    linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* @xyflow/react 样式 */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.42) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.42) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.6), transparent 90%);
+  pointer-events: none;
+  opacity: 0.42;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+::selection {
+  background: rgba(15, 23, 42, 0.12);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: "Aptos Display", "Segoe UI Semibold", "Trebuchet MS", sans-serif;
+  letter-spacing: -0.02em;
+}
+
+pre {
+  margin: 0;
+}
+
+.login-layout::after {
+  content: '';
+  position: fixed;
+  inset: auto -10% 8% auto;
+  width: 34rem;
+  height: 34rem;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(15, 23, 42, 0.16), transparent 68%);
+  filter: blur(18px);
+  pointer-events: none;
+}
+
+.glass-panel {
+  position: relative;
+  background: linear-gradient(180deg, var(--page-surface-strong), var(--page-surface));
+  border: 1px solid var(--page-line);
+  box-shadow: var(--page-shadow);
+  backdrop-filter: blur(22px);
+}
+
+.glass-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.55), transparent 28%);
+  pointer-events: none;
+}
+
+.markdown-card {
+  border: 1px solid rgba(226, 232, 240, 0.9);
+}
+
 .react-flow__node {
   font-size: 14px;
 }
 
-/* 打字机动画效果（费曼对话流式输出） */
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
-}
-.typing-cursor::after {
-  content: '▋';
-  animation: blink 1s step-end infinite;
+.react-flow__attribution {
+  display: none;
 }

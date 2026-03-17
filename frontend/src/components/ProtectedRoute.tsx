@@ -1,17 +1,18 @@
-import { type ReactNode } from 'react'
-import { Navigate } from 'react-router-dom'
+import type { ReactNode } from 'react'
+import { Navigate, useLocation } from 'react-router-dom'
+
 import { useAuthStore } from '@/stores/authStore'
 
-interface Props {
+interface ProtectedRouteProps {
   children: ReactNode
 }
 
-/** 路由守卫：未登录时重定向到 /login */
-export function ProtectedRoute({ children }: Props) {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)()
+export function ProtectedRoute({ children }: ProtectedRouteProps) {
+  const location = useLocation()
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated)()
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />
   }
 
   return <>{children}</>

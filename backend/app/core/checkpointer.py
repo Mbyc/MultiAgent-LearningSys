@@ -1,12 +1,31 @@
-"""LangGraph Checkpoint 配置
+"""Persistent checkpointer with a Redis-first strategy."""
 
-基于 Redis 的 Checkpointer，实现持久化断点恢复。
-见 specs/0002-design.md §5.2
-"""
+from __future__ import annotations
 
-# TODO: Phase 3 — 实现 Redis Checkpointer
-# from langgraph.checkpoint.redis import RedisSaver
-# from app.core.config import settings
-#
-# def get_checkpointer() -> RedisSaver:
-#     return RedisSaver.from_conn_string(settings.REDIS_URL)
+from functools import lru_cache
+from typing import Any
+
+from app.core.config import settings
+
+try:
+    from langgraph.checkpoint.memory import MemorySaver
+except Exception:  # pragma: no cover - dependency installed later by the user
+    MemorySaver = None
+
+try:
+    from langgraph.checkpoint.redis import RedisSaver
+except Exception:  # pragma: no cover - optional package
+    RedisSaver = None
+
+
+@lru_cache(maxsize=1)
+def get_checkpointer() -> Any:
+    """Return a Redis-backed saver when available, otherwise fall back to memory."""
+    if RedisSaver is not None:
+        try:
+            return RedisSaver.from_conn_string(settings.REDIS_URL)
+        except Exception:
+            pass
+    if MemorySaver is None:
+        return None
+    return MemorySaver()
