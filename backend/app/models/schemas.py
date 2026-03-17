@@ -1,0 +1,132 @@
+"""Pydantic 请求/响应 Schema 定义
+
+见 specs/0002-design.md §11.2
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+from uuid import UUID
+
+from pydantic import BaseModel, EmailStr, Field
+
+
+# ─── 认证 Schema ─────────────────────────────────────────────────────────────
+
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=6, max_length=128)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+# ─── 研究工作流 Schema ────────────────────────────────────────────────────────
+
+class StartResearchRequest(BaseModel):
+    topic: str = Field(min_length=2, max_length=200)
+
+
+class StartResearchResponse(BaseModel):
+    session_id: str
+    thread_id: str
+    is_cold_start: bool
+    message: str
+
+
+class ResearchStatusResponse(BaseModel):
+    session_id: str
+    status: str
+    progress_pct: int
+    current_node: Optional[str] = None
+
+
+class ResearchReportResponse(BaseModel):
+    session_id: str
+    topic: str
+    final_report: str
+    completed_at: Optional[datetime]
+
+
+# ─── 费曼对话 Schema ──────────────────────────────────────────────────────────
+
+class StartFeynmanRequest(BaseModel):
+    knowledge_node_id: str
+
+
+class StartFeynmanResponse(BaseModel):
+    thread_id: str
+    topic: str
+    knowledge_node_id: str
+
+
+class FeynmanMessageRequest(BaseModel):
+    thread_id: str
+    content: str = Field(min_length=1, max_length=5000)
+
+
+class FeynmanMessageResponse(BaseModel):
+    speaker: str
+    content: str
+    dialog_depth: int
+
+
+class EndFeynmanRequest(BaseModel):
+    thread_id: str
+
+
+class EndFeynmanResponse(BaseModel):
+    thread_id: str
+    summary_id: Optional[str]
+    message: str
+
+
+# ─── 知识管理 Schema ──────────────────────────────────────────────────────────
+
+class KnowledgeNodeDTO(BaseModel):
+    id: str
+    title: str
+    level: str               # "core" | "foundation" | "application"
+    mastery: float           # P(L_t)，0.0~1.0
+    needs_review: bool
+    position: dict           # {x: float, y: float}
+    parent_id: Optional[str] = None
+
+
+class KnowledgeEdgeDTO(BaseModel):
+    id: str
+    source: str
+    target: str
+    edge_type: str = "dependency"  # "dependency" | "prerequisite"
+
+
+class KnowledgeMapResponse(BaseModel):
+    nodes: list[KnowledgeNodeDTO]
+    edges: list[KnowledgeEdgeDTO]
+
+
+# ─── BKT Schema ──────────────────────────────────────────────────────────────
+
+class BKTStateResponse(BaseModel):
+    knowledge_node_id: str
+    p_lt: float             # 当前掌握概率
+    p_l0: float
+    p_t: float
+    p_g: float
+    p_s: float
+    interaction_count: int
+    last_interaction: Optional[datetime]
+    needs_review: bool
