@@ -50,6 +50,7 @@ observability = [
     "langsmith>=0.3.0",
     "opentelemetry-sdk>=1.30",
     "opentelemetry-instrumentation-fastapi>=0.50",
+    "structlog>=24.4",
 ]
 speech = [
     "faster-whisper>=1.1",

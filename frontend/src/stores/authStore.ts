@@ -40,7 +40,7 @@ async function parseAuthError(response: Response) {
     }
     return payload.detail ?? payload.message ?? `${response.status} ${response.statusText}`
   } catch {
-    return `${response.status} ${response.statusText}`.trim() || 'Request failed'
+    return `${response.status} ${response.statusText}`.trim() || '请求失败'
   }
 }
 

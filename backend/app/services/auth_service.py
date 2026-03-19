@@ -52,7 +52,7 @@ async def register_user(email: str, password: str, db: AsyncSession) -> dict[str
     """Create a user and return the initial access/refresh tokens."""
     existing = await db.execute(select(User).where(User.email == email))
     if existing.scalar_one_or_none() is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="邮箱已注册")
 
     user = User(email=email, hashed_password=_hash_password(password))
     db.add(user)
@@ -66,25 +66,25 @@ async def login_user(email: str, password: str, db: AsyncSession) -> dict[str, o
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
     if user is None or not _verify_password(password, user.hashed_password):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="邮箱或密码错误")
     return _build_token_bundle(user)
 
 
 async def refresh_tokens(refresh_token: str, db: AsyncSession) -> dict[str, object]:
     """Validate a refresh token and issue a new access token."""
     if await is_token_revoked(refresh_token):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="刷新令牌已失效")
 
     try:
         payload = verify_token(refresh_token, token_type="refresh")
         user_uuid = UUID(str(payload["sub"]))
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token") from exc
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效的刷新令牌") from exc
 
     result = await db.execute(select(User).where(User.id == user_uuid))
     user = result.scalar_one_or_none()
     if user is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="未找到用户")
 
     return {
         "access_token": create_access_token({"sub": str(user.id), "email": user.email}),
@@ -100,7 +100,7 @@ async def logout_user(refresh_token: str) -> None:
         payload = verify_token(refresh_token, token_type="refresh")
         exp = datetime.fromtimestamp(int(payload["exp"]), tz=UTC)
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token") from exc
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效的刷新令牌") from exc
 
     ttl_seconds = max(int((exp - datetime.now(UTC)).total_seconds()), 1)
     await store_json(_blacklist_key(refresh_token), {"revoked": True}, ttl_seconds=ttl_seconds)

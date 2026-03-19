@@ -1,6 +1,18 @@
 import { create } from 'zustand'
 
+import type {
+  KnowledgeMapResponse,
+  KnowledgeNodeDetailResponse,
+  MessageResponse,
+} from '@/lib/api-types'
 import { requestJsonWithAuth } from '@/lib/api-client'
+import { queryClient } from '@/lib/query-client'
+import {
+  knowledgeMapQueryKey,
+  knowledgeMapQueryOptions,
+  reviewQueueQueryKey,
+  reviewQueueQueryOptions,
+} from '@/lib/query-options'
 
 export interface KnowledgeNode {
   id: string
@@ -46,51 +58,6 @@ export interface ReviewQueueItem {
   status: string
 }
 
-interface KnowledgeMapResponse {
-  nodes: Array<{
-    id: string
-    title: string
-    level: KnowledgeNode['level']
-    mastery: number
-    needs_review: boolean
-    position: { x: number; y: number }
-    parent_id?: string | null
-  }>
-  edges: Array<{
-    id: string
-    source: string
-    target: string
-    edge_type: KnowledgeEdge['edgeType']
-  }>
-}
-
-interface KnowledgeNodeDetailResponse {
-  node: KnowledgeMapResponse['nodes'][number]
-  bkt_state: {
-    knowledge_node_id: string
-    p_lt: number
-    p_l0: number
-    p_t: number
-    p_g: number
-    p_s: number
-    interaction_count: number
-    last_interaction: string | null
-    needs_review: boolean
-  } | null
-  summary: string | null
-  metadata: Record<string, unknown>
-}
-
-interface ReviewQueueResponse {
-  items: Array<{
-    id: string
-    knowledge_node_id: string
-    title: string
-    scheduled_at: string
-    status: string
-  }>
-}
-
 interface KnowledgeState {
   nodes: KnowledgeNode[]
   edges: KnowledgeEdge[]
@@ -101,7 +68,9 @@ interface KnowledgeState {
   fetchMap: () => Promise<void>
   fetchReviewQueue: () => Promise<void>
   fetchNodeDetail: (nodeId: string) => Promise<void>
+  deleteNode: (nodeId: string) => Promise<string>
   setSelectedNode: (nodeId: string | null) => void
+  clearSelectedNodeDetail: () => void
   clearError: () => void
 }
 
@@ -117,6 +86,46 @@ function toNode(node: KnowledgeMapResponse['nodes'][number]): KnowledgeNode {
   }
 }
 
+function toPreviewMetadata(metadata: Record<string, unknown>) {
+  const preview: Record<string, unknown> = {}
+
+  for (const [key, value] of Object.entries(metadata)) {
+    if (key === 'summary') {
+      continue
+    }
+
+    if (typeof value === 'string') {
+      preview[key] = value.length <= 180 ? value : `${value.slice(0, 177).trimEnd()}...`
+      continue
+    }
+
+    preview[key] = value
+  }
+
+  return preview
+}
+
+function toNodeDetail(payload: KnowledgeNodeDetailResponse): KnowledgeNodeDetail {
+  return {
+    node: toNode(payload.node),
+    bktState: payload.bkt_state
+      ? {
+          knowledgeNodeId: payload.bkt_state.knowledge_node_id,
+          pLt: payload.bkt_state.p_lt,
+          pL0: payload.bkt_state.p_l0,
+          pT: payload.bkt_state.p_t,
+          pG: payload.bkt_state.p_g,
+          pS: payload.bkt_state.p_s,
+          interactionCount: payload.bkt_state.interaction_count,
+          lastInteraction: payload.bkt_state.last_interaction,
+          needsReview: payload.bkt_state.needs_review,
+        }
+      : null,
+    summary: payload.summary,
+    metadata: toPreviewMetadata(payload.metadata),
+  }
+}
+
 export const useKnowledgeStore = create<KnowledgeState>()((set) => ({
   nodes: [],
   edges: [],
@@ -127,7 +136,7 @@ export const useKnowledgeStore = create<KnowledgeState>()((set) => ({
 
   fetchMap: async () => {
     try {
-      const payload = await requestJsonWithAuth<KnowledgeMapResponse>('/api/knowledge/map')
+      const payload = await queryClient.fetchQuery(knowledgeMapQueryOptions())
       set({
         nodes: payload.nodes.map(toNode),
         edges: payload.edges.map((edge) => ({
@@ -140,14 +149,14 @@ export const useKnowledgeStore = create<KnowledgeState>()((set) => ({
       })
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to load knowledge map.',
+        error: error instanceof Error ? error.message : '加载知识图谱失败。',
       })
     }
   },
 
   fetchReviewQueue: async () => {
     try {
-      const payload = await requestJsonWithAuth<ReviewQueueResponse>('/api/knowledge/review-queue')
+      const payload = await queryClient.fetchQuery(reviewQueueQueryOptions())
       set({
         reviewQueue: payload.items.map((item) => ({
           id: item.id,
@@ -160,7 +169,7 @@ export const useKnowledgeStore = create<KnowledgeState>()((set) => ({
       })
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Failed to load review queue.',
+        error: error instanceof Error ? error.message : '加载复习队列失败。',
       })
     }
   },
@@ -173,36 +182,61 @@ export const useKnowledgeStore = create<KnowledgeState>()((set) => ({
         `/api/knowledge/nodes/${nodeId}`,
       )
 
-      set({
-        selectedNodeDetail: {
-          node: toNode(payload.node),
-          bktState: payload.bkt_state
-            ? {
-                knowledgeNodeId: payload.bkt_state.knowledge_node_id,
-                pLt: payload.bkt_state.p_lt,
-                pL0: payload.bkt_state.p_l0,
-                pT: payload.bkt_state.p_t,
-                pG: payload.bkt_state.p_g,
-                pS: payload.bkt_state.p_s,
-                interactionCount: payload.bkt_state.interaction_count,
-                lastInteraction: payload.bkt_state.last_interaction,
-                needsReview: payload.bkt_state.needs_review,
-              }
-            : null,
-          summary: payload.summary,
-          metadata: payload.metadata,
-        },
-        error: null,
+      set((state) => {
+        if (state.selectedNodeId !== nodeId) {
+          return state
+        }
+
+        return {
+          selectedNodeDetail: toNodeDetail(payload),
+          error: null,
+        }
       })
     } catch (error) {
       set({
         selectedNodeDetail: null,
-        error: error instanceof Error ? error.message : 'Failed to load node details.',
+        error: error instanceof Error ? error.message : '加载节点详情失败。',
       })
     }
   },
 
+  deleteNode: async (nodeId) => {
+    try {
+      const payload = await requestJsonWithAuth<MessageResponse>(`/api/knowledge/nodes/${nodeId}`, {
+        method: 'DELETE',
+      })
+
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: knowledgeMapQueryKey }),
+        queryClient.invalidateQueries({ queryKey: reviewQueueQueryKey }),
+      ])
+
+      const { fetchMap, fetchReviewQueue } = useKnowledgeStore.getState()
+      await Promise.allSettled([fetchMap(), fetchReviewQueue()])
+
+      set((state) => ({
+        selectedNodeId:
+          state.selectedNodeId === nodeId ? null : state.selectedNodeId,
+        selectedNodeDetail:
+          state.selectedNodeDetail?.node.id === nodeId ? null : state.selectedNodeDetail,
+        error: null,
+      }))
+
+      return payload.message
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '删除知识节点失败。'
+      set({ error: message })
+      throw new Error(message)
+    }
+  },
+
   setSelectedNode: (nodeId) => set({ selectedNodeId: nodeId }),
+
+  clearSelectedNodeDetail: () =>
+    set({
+      selectedNodeId: null,
+      selectedNodeDetail: null,
+    }),
 
   clearError: () => set({ error: null }),
 }))

@@ -6,19 +6,44 @@ import json
 import re
 from typing import Any
 
+from app.core.logging import log_event
+
 
 async def call_llm_text(llm: Any, prompt: str, node_name: str, fallback: str) -> str:
-    """Call an async-capable LLM object and normalize the return content."""
-    if llm is None:
-        return fallback
-    try:
-        response = await llm.ainvoke(prompt, node_name=node_name)
+    """Call an async-capable LLM with a primary/fallback/local degradation chain."""
+
+    def _normalize_content(response: Any) -> str:
         content = getattr(response, "content", response)
         if isinstance(content, list):
             return " ".join(str(item) for item in content)
         return str(content)
-    except Exception:
-        return fallback
+
+    if llm is not None:
+        for tier, extra_kwargs in (
+            ("primary", {}),
+            ("secondary", {"fallback_tier": "secondary"}),
+        ):
+            try:
+                response = await llm.ainvoke(prompt, node_name=node_name, **extra_kwargs)
+                return _normalize_content(response)
+            except Exception as exc:
+                log_event(
+                    "warning",
+                    "llm_call_failed",
+                    logger_name="agent.llm",
+                    node_name=node_name,
+                    fallback_tier=tier,
+                    error=str(exc),
+                )
+
+    log_event(
+        "warning",
+        "llm_call_local_fallback",
+        logger_name="agent.llm",
+        node_name=node_name,
+        fallback_tier="local_gguf_placeholder",
+    )
+    return fallback
 
 
 def coerce_json_object(raw_text: str, fallback: dict[str, Any]) -> dict[str, Any]:

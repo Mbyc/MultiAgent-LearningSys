@@ -20,18 +20,23 @@ services:
       dockerfile: ../infra/dockerfiles/Dockerfile.backend
     environment: &fastapi-env
       - APP_ENV=production
+      - API_BASE_URL=${API_BASE_URL:-http://localhost}
+      - FRONTEND_BASE_URL=${FRONTEND_BASE_URL:-http://localhost}
       - DATABASE_URL=postgresql+asyncpg://postgres:${PG_PASSWORD}@postgres:5432/ai_learning
       - REDIS_URL=redis://redis:6379/0
       - QDRANT_URL=http://qdrant:6333
       - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_API_BASE=${OPENAI_API_BASE:-https://api.openai.com/v1}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - JWT_SECRET=${JWT_SECRET}
       - JWT_ALGORITHM=${JWT_ALGORITHM:-HS256}
       - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
       - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-ai-learning-system}
+      - LANGSMITH_TRACING=${LANGSMITH_TRACING:-false}
       - FEISHU_APP_ID=${FEISHU_APP_ID:-}
       - FEISHU_APP_SECRET=${FEISHU_APP_SECRET:-}
       - FEISHU_VERIFY_TOKEN=${FEISHU_VERIFY_TOKEN:-}
+      - FEISHU_SIGNATURE_TTL_SECONDS=${FEISHU_SIGNATURE_TTL_SECONDS:-3600}
       - TAVILY_API_KEY=${TAVILY_API_KEY:-}
       - PLANNER_MODEL=${PLANNER_MODEL:-gpt-4o}
       - SEARCHER_MODEL=${SEARCHER_MODEL:-gpt-4o-mini}
@@ -61,6 +66,23 @@ services:
       context: ../backend
       dockerfile: ../infra/dockerfiles/Dockerfile.backend
     command: celery -A app.workers.celery_app worker --loglevel=info -c 4 -Q default,research,feynman
+    environment: *fastapi-env
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    networks:
+      - ai_learning_net
+    restart: unless-stopped
+
+  celery-beat:
+    build:
+      context: ../backend
+      dockerfile: ../infra/dockerfiles/Dockerfile.backend
+    command: celery -A app.workers.celery_app beat --loglevel=info
     environment: *fastapi-env
     depends_on:
       redis:
@@ -110,7 +132,7 @@ services:
       POSTGRES_DB: ai_learning
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${PG_PASSWORD}
-      POSTGRES_HOST_AUTH_METHOD: md5
+      POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
       - pg_data:/var/lib/postgresql/data
     ports:

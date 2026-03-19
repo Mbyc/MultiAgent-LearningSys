@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.shared_state import generate_thread_id
 from app.core.database import get_db
-from app.core.dependencies import CurrentUser
+from app.core.dependencies import CurrentUser, RequestLLMConfig
+from app.core.llm import resolve_llm_config, serialize_llm_config
 from app.core.runtime_state import load_json, research_status_key, store_json
 from app.models.orm import LearningSession
 from app.models.schemas import (
@@ -30,6 +31,7 @@ async def start_research(
     payload: StartResearchRequest,
     background_tasks: BackgroundTasks,
     current_user: CurrentUser,
+    llm_config: RequestLLMConfig,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StartResearchResponse:
     session = LearningSession(user_id=current_user.id, topic=payload.topic, status="pending")
@@ -51,16 +53,30 @@ async def start_research(
         },
     )
 
+    serialized_llm_config = serialize_llm_config(resolve_llm_config(llm_config))
     try:
-        run_research_agent.delay(str(current_user.id), payload.topic, session_id, thread_id)
+        run_research_agent.delay(
+            str(current_user.id),
+            payload.topic,
+            session_id,
+            thread_id,
+            serialized_llm_config,
+        )
     except Exception:
-        background_tasks.add_task(run_research_agent.run, str(current_user.id), payload.topic, session_id, thread_id)
+        background_tasks.add_task(
+            run_research_agent.run,
+            str(current_user.id),
+            payload.topic,
+            session_id,
+            thread_id,
+            serialized_llm_config,
+        )
 
     return StartResearchResponse(
         session_id=session_id,
         thread_id=thread_id,
         is_cold_start=is_cold_start,
-        message="Research task accepted",
+        message="研究任务已提交。",
     )
 
 
@@ -72,7 +88,7 @@ async def get_research_status(
 ) -> ResearchStatusResponse:
     session = await db.get(LearningSession, UUID(session_id))
     if session is None or session.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的研究会话。")
 
     payload = await load_json(research_status_key(session_id)) or {}
     return ResearchStatusResponse(
@@ -92,9 +108,9 @@ async def get_research_report(
 ) -> ResearchReportResponse:
     session = await db.get(LearningSession, UUID(session_id))
     if session is None or session.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到对应的研究会话。")
     if not session.final_report:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Research report not ready")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="研究报告尚未生成。")
 
     return ResearchReportResponse(
         session_id=session_id,

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.shared_state import EvalState
 from app.agents.utils import normalize_score, split_sentences
 from app.core.config import settings
+from app.core.logging import observe_async_node
 from app.core.mcp_client import get_mcp_client
 from app.core.runtime_state import publish
 from app.models.orm import KnowledgeNode, ReviewQueue, User
@@ -132,15 +133,17 @@ def build_eval_graph(
 
         user = await db.get(User, UUID(state["user_id"]))
         node = await db.get(KnowledgeNode, UUID(state["knowledge_node_id"]))
-        if user and user.feishu_user_id and node:
+        feishu_identity = str(user.feishu_open_id or user.feishu_user_id or "") if user else ""
+        if feishu_identity and node:
             await mcp_client.call_tool(
                 "feishu",
                 "send_feishu_card",
                 {
-                    "feishu_user_id": user.feishu_user_id,
+                    "feishu_user_id": feishu_identity,
                     "card_json": build_review_reminder_card(
                         node_title=node.title,
                         p_lt=float(state["updated_bkt"].get("p_lt", 0.0)),
+                        knowledge_node_id=str(node.id),
                     ),
                 },
             )
@@ -159,14 +162,20 @@ def build_eval_graph(
         return {}
 
     graph = StateGraph(EvalState)
-    graph.add_node("load_references", load_references)
-    graph.add_node("score_factual", score_factual)
-    graph.add_node("score_clarity", score_clarity)
-    graph.add_node("score_completeness", score_completeness)
-    graph.add_node("aggregate_score", aggregate_score)
-    graph.add_node("update_bkt", update_bkt_node)
-    graph.add_node("trigger_review", trigger_review)
-    graph.add_node("update_knowledge_map", update_knowledge_map)
+    graph.add_node("load_references", observe_async_node("evaluation", "load_references", load_references))
+    graph.add_node("score_factual", observe_async_node("evaluation", "score_factual", score_factual))
+    graph.add_node("score_clarity", observe_async_node("evaluation", "score_clarity", score_clarity))
+    graph.add_node(
+        "score_completeness",
+        observe_async_node("evaluation", "score_completeness", score_completeness),
+    )
+    graph.add_node("aggregate_score", observe_async_node("evaluation", "aggregate_score", aggregate_score))
+    graph.add_node("update_bkt", observe_async_node("evaluation", "update_bkt", update_bkt_node))
+    graph.add_node("trigger_review", observe_async_node("evaluation", "trigger_review", trigger_review))
+    graph.add_node(
+        "update_knowledge_map",
+        observe_async_node("evaluation", "update_knowledge_map", update_knowledge_map),
+    )
 
     graph.set_entry_point("load_references")
     graph.add_edge("load_references", "score_factual")

@@ -23,5 +23,5 @@ async def get_bkt_state(
 ) -> BKTStateResponse:
     state = await get_bkt_state_service(str(current_user.id), node_id, db)
     if state is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="BKT state not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到 BKT 状态")
     return serialize_bkt_state(state)

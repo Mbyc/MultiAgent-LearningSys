@@ -9,7 +9,9 @@ interface ProtectedRouteProps {
 
 export function ProtectedRoute({ children }: ProtectedRouteProps) {
   const location = useLocation()
-  const isAuthenticated = useAuthStore((state) => state.isAuthenticated)()
+  const isAuthenticated = useAuthStore(
+    (state) => Boolean(state.accessToken && state.refreshToken),
+  )
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />

@@ -70,6 +70,9 @@ class StartFeynmanResponse(BaseModel):
     thread_id: str
     topic: str
     knowledge_node_id: str
+    opening_speaker: str
+    opening_message: str
+    dialog_depth: int
 
 
 class FeynmanMessageRequest(BaseModel):
@@ -90,6 +93,13 @@ class EndFeynmanRequest(BaseModel):
 class EndFeynmanResponse(BaseModel):
     thread_id: str
     summary_id: Optional[str]
+    message: str
+
+
+class TestLLMConnectionResponse(BaseModel):
+    success: bool
+    model: str
+    resolved_api_base: str
     message: str
 
 

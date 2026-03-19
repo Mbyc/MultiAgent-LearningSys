@@ -38,6 +38,7 @@ class FeynmanState(TypedDict):
     thread_id: str
     topic: str
     knowledge_node_id: str
+    llm_config: dict[str, str]
     knowledge_context: str
     messages: list[dict[str, Any]]
     current_speaker: str

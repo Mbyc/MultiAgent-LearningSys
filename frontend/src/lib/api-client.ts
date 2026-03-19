@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/stores/authStore'
+import { buildLlmHeaders, useSettingsStore } from '@/stores/settingsStore'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 
@@ -16,6 +17,15 @@ function buildUrl(path: string) {
   return `${API_BASE_URL}${path}`
 }
 
+function withRuntimeHeaders(input?: HeadersInit) {
+  const headers = new Headers(buildLlmHeaders(useSettingsStore.getState()))
+  const customHeaders = new Headers(input)
+  customHeaders.forEach((value, key) => {
+    headers.set(key, value)
+  })
+  return headers
+}
+
 export async function parseError(response: Response) {
   try {
     const payload = (await response.json()) as {
@@ -24,12 +34,12 @@ export async function parseError(response: Response) {
     }
     return payload.detail ?? payload.message ?? `${response.status} ${response.statusText}`
   } catch {
-    return `${response.status} ${response.statusText}`.trim() || 'Request failed'
+    return `${response.status} ${response.statusText}`.trim() || '请求失败'
   }
 }
 
 async function rawRequest(path: string, init: RequestInit = {}) {
-  return fetch(buildUrl(path), init)
+  return fetch(buildUrl(path), { ...init, headers: withRuntimeHeaders(init.headers) })
 }
 
 let refreshPromise: Promise<string | null> | null = null
@@ -49,14 +59,14 @@ export async function fetchWithAuth(
   options: RequestInit = {},
   allowRefresh = true,
 ): Promise<Response> {
-  const headers = new Headers(options.headers)
+  const headers = withRuntimeHeaders(options.headers)
   const { accessToken } = useAuthStore.getState()
 
   if (accessToken) {
     headers.set('Authorization', `Bearer ${accessToken}`)
   }
 
-  let response = await rawRequest(path, { ...options, headers })
+  let response = await fetch(buildUrl(path), { ...options, headers })
 
   if (response.status === 401 && allowRefresh && !path.startsWith('/auth/')) {
     const nextAccessToken = await refreshAccessToken()
@@ -65,7 +75,7 @@ export async function fetchWithAuth(
     }
 
     headers.set('Authorization', `Bearer ${nextAccessToken}`)
-    response = await rawRequest(path, { ...options, headers })
+    response = await fetch(buildUrl(path), { ...options, headers })
   }
 
   return response
@@ -91,8 +101,7 @@ export async function requestJsonWithAuth<T>(path: string, init: RequestInit = {
 }
 
 export const api = {
-  get: (path: string) =>
-    fetchWithAuth(path, { method: 'GET' }),
+  get: (path: string) => fetchWithAuth(path, { method: 'GET' }),
 
   post: <T>(path: string, data: T) =>
     fetchWithAuth(path, {
@@ -108,8 +117,7 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  delete: (path: string) =>
-    fetchWithAuth(path, { method: 'DELETE' }),
+  delete: (path: string) => fetchWithAuth(path, { method: 'DELETE' }),
 
   rawRequest,
 }

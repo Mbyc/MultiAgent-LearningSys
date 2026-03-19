@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.shared_state import SummaryState
 from app.agents.utils import call_llm_text, split_sentences
+from app.core.logging import observe_async_node
 from app.core.mcp_client import get_mcp_client
 from app.models.orm import KnowledgeNode
 
@@ -36,20 +37,20 @@ def build_summary_graph(
             if len(collected) >= 3:
                 break
         if not collected:
-            collected = [f"Key explanation about {state['topic']}."]
+            collected = [f"关于 {state['topic']} 的关键解释。"]
         return {"key_insights": collected}
 
     async def generate_teaching_note(state: SummaryState) -> dict[str, Any]:
         fallback = (
             f"# {state['topic']}\n\n"
-            "## Key Insights\n"
+            "## 关键收获\n"
             + "\n".join(f"- {item}" for item in state["key_insights"])
-            + "\n\n## Next Step\nReview the weak points and explain them again with examples."
+            + "\n\n## 下一步建议\n回顾薄弱点，再用自己的例子重新讲一遍。"
         )
         teaching_note = await call_llm_text(
             llm=llm,
             prompt=(
-                f"Generate a concise teaching note for topic '{state['topic']}' using these insights: "
+                f"请基于这些要点，为主题“{state['topic']}”生成一份简洁的中文教学笔记："
                 f"{state['key_insights']}"
             ),
             node_name="generate_teaching_note",
@@ -89,10 +90,19 @@ def build_summary_graph(
         return {}
 
     graph = StateGraph(SummaryState)
-    graph.add_node("extract_key_insights", extract_key_insights)
-    graph.add_node("generate_teaching_note", generate_teaching_note)
-    graph.add_node("store_summary", store_summary)
-    graph.add_node("update_knowledge_node", update_knowledge_node)
+    graph.add_node(
+        "extract_key_insights",
+        observe_async_node("summary", "extract_key_insights", extract_key_insights),
+    )
+    graph.add_node(
+        "generate_teaching_note",
+        observe_async_node("summary", "generate_teaching_note", generate_teaching_note),
+    )
+    graph.add_node("store_summary", observe_async_node("summary", "store_summary", store_summary))
+    graph.add_node(
+        "update_knowledge_node",
+        observe_async_node("summary", "update_knowledge_node", update_knowledge_node),
+    )
 
     graph.set_entry_point("extract_key_insights")
     graph.add_edge("extract_key_insights", "generate_teaching_note")

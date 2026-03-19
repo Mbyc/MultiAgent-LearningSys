@@ -32,9 +32,10 @@ async def test_feynman_graph_resume_adds_agent_message() -> None:
             "thread_id": thread_id,
             "topic": "Entanglement",
             "knowledge_node_id": "node-1",
+            "llm_config": {},
             "knowledge_context": "",
             "messages": [],
-            "current_speaker": "user",
+            "current_speaker": "student_agent",
             "dialog_depth": 0,
             "max_depth": 5,
             "last_user_explanation": "",
@@ -44,9 +45,14 @@ async def test_feynman_graph_resume_adds_agent_message() -> None:
         },
         config=checkpoint_config(thread_id),
     )
+
+    initial_state = await load_json(feynman_state_key(thread_id))
+    assert initial_state is not None
+    assert any(message["speaker"] == "student_agent" for message in initial_state["messages"])
+
     await graph.ainvoke(Command(resume="It means two particles stay correlated."), config=checkpoint_config(thread_id))
 
     state = await load_json(feynman_state_key(thread_id))
     assert state is not None
-    assert any(message["speaker"] == "student_agent" for message in state["messages"])
+    assert any(message["speaker"] == "teacher_agent" for message in state["messages"])
     assert state["dialog_depth"] >= 1

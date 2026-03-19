@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     APP_ENV: str = "development"
     API_BASE_URL: str = "http://localhost:8000"
+    FRONTEND_BASE_URL: str = "http://localhost:5173"
     ALLOWED_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
 
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/ai_learning"
@@ -33,6 +34,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     OPENAI_API_KEY: str = ""
+    OPENAI_API_BASE: str = ""
     ANTHROPIC_API_KEY: str = ""
 
     PLANNER_MODEL: str = "gpt-4o"
@@ -46,6 +48,7 @@ class Settings(BaseSettings):
     FEISHU_APP_SECRET: str = ""
     FEISHU_VERIFY_TOKEN: str = ""
     FEISHU_API_BASE: str = "https://open.feishu.cn"
+    FEISHU_SIGNATURE_TTL_SECONDS: int = 3600
 
     TAVILY_API_KEY: str = ""
 

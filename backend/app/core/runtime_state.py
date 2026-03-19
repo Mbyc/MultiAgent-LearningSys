@@ -20,6 +20,7 @@ except Exception:  # pragma: no cover - dependency installed later by the user
 
 _LOCAL_STORE: dict[str, tuple[str, float | None]] = {}
 _LOCAL_CHANNELS: dict[str, set[asyncio.Queue[str]]] = defaultdict(set)
+_LOCAL_LISTS: dict[str, list[str]] = defaultdict(list)
 _SYNC_REDIS_CLIENT: Any = None
 _ASYNC_REDIS_CLIENTS: dict[int, Any] = {}
 
@@ -211,3 +212,54 @@ async def stream_channel(channel: str) -> AsyncIterator[str]:
             yield await queue.get()
     finally:
         _LOCAL_CHANNELS[channel].discard(queue)
+
+
+async def push_list(key: str, payload: Any, maxlen: int | None = None) -> None:
+    loop_id = id(asyncio.get_running_loop())
+    serialized = _serialize(payload)
+    client = await _get_async_redis()
+    if client is not None:
+        try:
+            await client.lpush(key, serialized)
+            if maxlen:
+                await client.ltrim(key, 0, maxlen - 1)
+            return
+        except Exception:
+            _ASYNC_REDIS_CLIENTS[loop_id] = False
+
+    bucket = _LOCAL_LISTS[key]
+    bucket.insert(0, serialized)
+    if maxlen is not None:
+        del bucket[maxlen:]
+
+
+def push_list_sync(key: str, payload: Any, maxlen: int | None = None) -> None:
+    global _SYNC_REDIS_CLIENT
+    serialized = _serialize(payload)
+    client = _get_sync_redis()
+    if client is not None:
+        try:
+            client.lpush(key, serialized)
+            if maxlen:
+                client.ltrim(key, 0, maxlen - 1)
+            return
+        except Exception:
+            _SYNC_REDIS_CLIENT = False
+
+    bucket = _LOCAL_LISTS[key]
+    bucket.insert(0, serialized)
+    if maxlen is not None:
+        del bucket[maxlen:]
+
+
+async def read_list(key: str, limit: int = 100) -> list[Any]:
+    loop_id = id(asyncio.get_running_loop())
+    client = await _get_async_redis()
+    if client is not None:
+        try:
+            items = await client.lrange(key, 0, max(limit - 1, 0))
+            return [_deserialize(item) for item in items]
+        except Exception:
+            _ASYNC_REDIS_CLIENTS[loop_id] = False
+
+    return [_deserialize(item) for item in _LOCAL_LISTS[key][:limit]]
